@@ -1,0 +1,17 @@
+{
+  "datasets": [
+    {
+      "name": "youtube-chat-jogja-clean",
+      "file": "youtube_chat_jogja_clean.csv",
+      "textColumn": "cleaned_message",
+      "labelColumn": "label",
+      "source": "youtube"
+    },
+    {
+      "name": "indotoxic2024-annotated-v2",
+      "file": "indotoxic2024_annotated_data_v2_final.csv",
+      "textColumn": "text",
+      "source": "manual"
+    }
+  ]
+}

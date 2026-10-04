@@ -1,0 +1,50 @@
+{
+  "name": "judol-dataset-builder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CLI pipeline for collecting and preparing Indonesian online-gambling research datasets.",
+  "type": "module",
+  "scripts": {
+    "dataset": "node --import tsx src/index.ts",
+    "youtube:news-links": "node --import tsx scripts/discover-news-channel-videos.ts",
+    "youtube:no-api:setup": "python3 -m venv references/.youtube-collect-venv && references/.youtube-collect-venv/bin/python -m pip install -e references/youtube-comment-downloader -e references/chat-downloader",
+    "youtube:no-api:collect": "references/.youtube-collect-venv/bin/python scripts/collect-youtube-without-api.py",
+    "threads:setup": "python3 -m venv references/threads-collector/.venv && references/threads-collector/.venv/bin/python -m pip install -r references/threads-collector/requirements.txt && references/threads-collector/.venv/bin/python references/threads-collector/collector.py check",
+    "threads:login": "references/threads-collector/.venv/bin/python references/threads-collector/collector.py login",
+    "threads:collect": "references/threads-collector/.venv/bin/python references/threads-collector/collector.py collect",
+    "threads:test": "references/threads-collector/.venv/bin/python -m unittest discover -s references/threads-collector -p 'test_*.py'",
+    "x:setup": "python3 -m venv references/x-collector/.venv && references/x-collector/.venv/bin/python -m pip install -e references/twikit -r references/x-collector/requirements.txt && references/x-collector/.venv/bin/python references/x-collector/session.py check",
+    "x:login": "references/x-collector/.venv/bin/python references/x-collector/session.py login",
+    "x:sync": "references/x-collector/.venv/bin/python references/x-collector/session.py sync",
+    "x:status": "references/x-collector/.venv/bin/python references/x-collector/session.py status",
+    "x:collect": "references/x-collector/.venv/bin/python references/x-collector/collector.py",
+    "x:test": "references/x-collector/.venv/bin/python -m unittest discover -s references/x-collector -p 'test_*.py'",
+    "tiktok:setup": "npm run tiktok:setup:connector && npm run tiktok:setup:python",
+    "tiktok:setup:connector": "npm --prefix references/TikTok-Live-Connector install --include=dev && npm --prefix references/TikTok-Live-Connector run build",
+    "tiktok:setup:python": "python3 -m venv references/TikTokLive/.venv && references/TikTokLive/.venv/bin/python -m pip install --upgrade pip && references/TikTokLive/.venv/bin/python -m pip install -e references/TikTokLive",
+    "tiktok:test:connector": "node scripts/test-tiktok-connector.mjs",
+    "tiktok:test:python": "references/TikTokLive/.venv/bin/python scripts/test-tiktok-live.py",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "axios": "^1.12.2",
+    "csv-parse": "^7.0.2",
+    "csv-stringify": "^6.6.0",
+    "dotenv": "^17.2.2",
+    "zod": "^4.1.11"
+  },
+  "devDependencies": {
+    "@types/node": "^24.5.2",
+    "eslint": "^9.36.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.44.1",
+    "vitest": "^5.0.1"
+  },
+  "engines": {
+    "node": ">=20.6"
+  }
+}

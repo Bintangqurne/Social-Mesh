@@ -1,0 +1,44 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Logs & OS/editor junk
+logs/
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+.agents/
+.codex/
+
+# references/: upstream repos are git submodules (see .gitmodules);
+# threads-collector and x-collector are our own code.
+/references/.playwright-browsers/
+/references/.youtube-collect-venv/
+# Login sessions / cookies of the collectors
+/references/*/session*.json
+/references/*/cookies*.json
+/references/*/*.session
+
+# Generated or downloaded datasets can be very large.
+data/**
+!data/**/
+!data/**/.gitkeep
+!data/input/videos.txt
+!data/input/dataset.config.json
