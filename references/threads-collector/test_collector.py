@@ -1,6 +1,6 @@
 import unittest
 
-from collector import normalize_post_url, normalize_threads_url, root_media_code
+from collector import normalize_post_url, normalize_threads_url, root_media_code, should_skip
 
 
 class CollectorTest(unittest.TestCase):
@@ -20,6 +20,15 @@ class CollectorTest(unittest.TestCase):
             normalize_threads_url("https://www.threads.net/share/ABC_123/?share=1"),
             "https://www.threads.com/share/ABC_123",
         )
+
+    def test_skips_finished_posts_and_stops_retrying_repeated_failures(self):
+        self.assertFalse(should_skip(None, False))
+        self.assertTrue(should_skip({"status": "COMPLETED"}, False))
+        self.assertFalse(should_skip({"status": "COMPLETED"}, True))
+        # A failure recorded before attempts were counted gets one more try.
+        self.assertFalse(should_skip({"status": "FAILED"}, False))
+        self.assertTrue(should_skip({"status": "FAILED", "attempts": 2}, False))
+        self.assertFalse(should_skip({"status": "FAILED", "attempts": 2}, True))
 
     def test_reads_only_a_non_reply_root_code_from_detail_payload(self):
         payload = {

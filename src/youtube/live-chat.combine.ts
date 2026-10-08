@@ -29,7 +29,18 @@ function rowToMessage(row: Record<string, unknown>): RawLiveChatMessage | undefi
   const messageId = String(row.messageId ?? "");
   const videoId = String(row.videoId ?? "");
   if (!messageId || !videoId) return undefined;
+  const flag = (value: unknown): boolean => String(value) === "true";
+  const author = String(row.authorKey ?? "");
   return {
+    ...(author
+      ? {
+          authorKey: author,
+          authorIsVerified: flag(row.authorIsVerified),
+          authorIsChatOwner: flag(row.authorIsChatOwner),
+          authorIsChatModerator: flag(row.authorIsChatModerator),
+          authorIsChatSponsor: flag(row.authorIsChatSponsor),
+        }
+      : {}),
     messageId,
     videoId,
     liveChatId: String(row.liveChatId ?? ""),
@@ -128,13 +139,14 @@ export class LiveChatCombiner {
       writeJsonExport(path.join(root, "raw/youtube/all-live-chat.json"), combined.messages),
       writeCsv(
         path.join(root, "raw/youtube/live-chat-text.csv"),
-        ["messageId", "videoId", "text", "publishedAt", "collectedAt"],
+        ["messageId", "videoId", "text", "publishedAt", "collectedAt", "authorKey"],
         textMessages.map((message) => ({
           messageId: message.messageId,
           videoId: message.videoId,
           text: message.text,
           publishedAt: message.publishedAt,
           collectedAt: message.collectedAt,
+          authorKey: message.authorKey ?? "",
         })),
       ),
       writeJson(path.join(root, "reports/live-chat-collection.json"), report),

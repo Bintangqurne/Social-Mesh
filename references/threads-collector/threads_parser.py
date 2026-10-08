@@ -1,8 +1,15 @@
 """Privacy-preserving extraction of Threads post entities from web JSON."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 import re
+import sys
 from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from author_key import author_key, handle_features  # noqa: E402
+
+COUNT_FIELDS = (("likeCount", "like_count"), ("replyCount", "direct_reply_count"), ("repostCount", "repost_count"), ("quoteCount", "quote_count"))
 
 
 def _string(value):
@@ -36,7 +43,30 @@ def _timestamp(value):
         return None
 
 
-def _record(value, source_url):
+def anonymous_url(url):
+    """Drop the author handle from a Threads post URL; the post code still identifies the post."""
+    return re.sub(r"/@[^/]+/", "/@_/", url) if isinstance(url, str) else url
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _account(user):
+    """Pseudonymous account snapshot; the username is reduced to shape features."""
+    key = author_key("threads", _string(user.get("pk")) or _string(user.get("id")))
+    if not key:
+        return None
+    return {
+        "authorKey": key,
+        "platform": "threads",
+        "isVerified": user.get("is_verified") is True,
+        "isPrivate": user.get("text_post_app_is_private") is True,
+        **handle_features(user.get("username")),
+    }
+
+
+def _record(value, source_url, accounts=None):
     caption = _object(value.get("caption"))
     info = _object(value.get("text_post_app_info") or value.get("textPostAppInfo"))
     code = _string(value.get("code")) or _string(value.get("shortcode"))
@@ -66,7 +96,7 @@ def _record(value, source_url):
         "id": record_id,
         "text": text,
         "source": "threads",
-        "sourceUrl": source_url,
+        "sourceUrl": anonymous_url(source_url),
         "recordType": "reply" if is_reply or parent_id else "post",
     }
     if code:
@@ -77,6 +107,17 @@ def _record(value, source_url):
         result["replyLevel"] = reply_level
     if published_at:
         result["publishedAt"] = published_at
+    for name, key in COUNT_FIELDS:
+        count = _count(value.get(key))
+        if count is None:
+            count = _count(info.get(key))
+        if count is not None:
+            result[name] = count
+    account = _account(_object(value.get("user")))
+    if account:
+        result["authorKey"] = account["authorKey"]
+        if accounts is not None:
+            accounts[account["authorKey"]] = account
     return result
 
 
@@ -97,16 +138,19 @@ def _walk_dicts(value, skip_feed_data=True):
             yield from _walk_dicts(child, skip_feed_data)
 
 
-def _reply_records(value, source_url):
+def _reply_records(value, source_url, accounts=None):
     for candidate in _walk_dicts(value, skip_feed_data=False):
-        record = _record(candidate, source_url)
+        record = _record(candidate, source_url, accounts)
         info = _object(candidate.get("text_post_app_info") or candidate.get("textPostAppInfo"))
         if record and (info.get("is_reply") is True or info.get("isReply") is True):
             yield record
 
 
-def extract_threads_records(payload, source_url, target_code=None):
-    """Extract only the requested root post and its direct/nested reply tree."""
+def extract_threads_records(payload, source_url, target_code=None, accounts=None):
+    """Extract only the requested root post and its direct/nested reply tree.
+
+    When accounts is a dict it is filled with one pseudonymous snapshot per author.
+    """
     target_code = target_code or _post_code(source_url)
     if not target_code:
         return []
@@ -114,7 +158,7 @@ def extract_threads_records(payload, source_url, target_code=None):
     records = {}
     for candidate in _walk_dicts(payload):
         if _string(candidate.get("code")) == target_code:
-            root = _record(candidate, source_url)
+            root = _record(candidate, source_url, accounts)
             if root and root["recordType"] == "post":
                 records.setdefault(root["id"], root)
 
@@ -123,6 +167,6 @@ def extract_threads_records(payload, source_url, target_code=None):
             continue
         info = _object(media.get("text_post_app_info") or media.get("textPostAppInfo"))
         direct_replies = info.get("direct_replies", info.get("directReplies"))
-        for reply in _reply_records(direct_replies, source_url):
+        for reply in _reply_records(direct_replies, source_url, accounts):
             records.setdefault(reply["id"], reply)
     return list(records.values())

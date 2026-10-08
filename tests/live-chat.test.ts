@@ -156,6 +156,27 @@ describe("live-chat collection", () => {
     expect(textLiveChatMessages(page.messages)).toEqual([]);
   });
 
+  it("stores a pseudonymous author and chat roles instead of the channel ID", async () => {
+    process.env.AUTHOR_HASH_SALT = "test-salt";
+    const source = new PollingLiveChatSource({
+      get: async <T>() => ({
+        items: [{
+          id: "with-author",
+          snippet: { type: "textMessageEvent", displayMessage: "halo" },
+          authorDetails: { channelId: "UC_SECRET_CHANNEL", isChatModerator: true },
+        }],
+      }) as T,
+    }, () => new Date("2026-01-01T00:00:00Z"));
+    const page = await source.fetchPage(stream.videoId, stream.activeLiveChatId);
+    expect(page.messages[0]).toMatchObject({
+      authorIsVerified: false,
+      authorIsChatModerator: true,
+      authorIsChatOwner: false,
+    });
+    expect(page.messages[0]?.authorKey).toMatch(/^[0-9a-f]{20}$/u);
+    expect(JSON.stringify(page.messages)).not.toContain("UC_SECRET_CHANNEL");
+  });
+
   it("stops at the configured maximum message count", async () => {
     const target = await storage();
     const source = new QueueSource([{

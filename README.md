@@ -8,11 +8,90 @@ CLI TypeScript untuk mengumpulkan dan menyiapkan dataset teks berbahasa Indonesi
 
 - Node.js 20.6 atau lebih baru
 - npm
+- Untuk collector Python di `references/`: [uv](https://docs.astral.sh/uv/) (disarankan, ikut memasang Python 3.12) atau Python 3.10+, serta Google Chrome
 
 ```bash
 npm install
 cp .env.example .env
 ```
+
+Script `*:setup` dan collector Python dijalankan lewat `scripts/py.mjs`, sehingga perintah yang sama berlaku di Windows, Linux, dan macOS. Lokasi Chrome dicari otomatis; set `CHROME_PATH` bila terpasang di tempat lain.
+
+### Menjalankan atau melanjutkan semua collector
+
+```bash
+npm run collect:all            # YouTube (API dan tanpa API), X, Threads, TikTok
+npm run collect:all -- x threads   # hanya collector tertentu
+npm run collection:status      # jumlah record per platform
+```
+
+Setiap collector menyimpan checkpoint sendiri. Menghentikan perintah ini (Ctrl+C, menutup terminal, atau mematikan komputer) tidak menghapus data; menjalankannya lagi melanjutkan dari video, post, dan topik yang belum selesai. Log ada di `logs/collect/`. Topik pencarian X dan Threads dibaca dari `data/input/x-queries.txt`, dan akun TikTok yang dipantau dari `data/input/tiktok-candidates.txt`.
+
+### Korpus gabungan untuk analisis
+
+```bash
+npm run corpus:setup    # sekali: membuat analysis/.venv (hanya pustaka standar Python)
+npm run corpus:build    # membaca data/raw/*, menulis data/corpus/
+npm run corpus:test
+```
+
+`corpus:build` hanya membaca, jadi aman dijalankan selagi collector berjalan (sekitar 3 menit untuk 500 ribu record). Hasilnya di `data/corpus/`:
+
+- `messages.jsonl`: satu skema untuk semua platform (`thread_id`, `parent_id`, `author_key`, umur akun saat posting, `cluster_id`, `cluster_size`, `cluster_authors`, `flags`, `split`).
+- `accounts.jsonl`: snapshot akun ditambah fitur perilaku (`max_burst_5min`, `median_gap_seconds`, `gap_variation`, `duplicate_ratio`, `url_ratio`, `hour_entropy`, dan lainnya).
+- `clusters.jsonl`: teks yang berulang, dengan jumlah akun, jumlah thread, rentang menit, dan porsi akun baru.
+- `annotation-sample.csv`: sampel berstrata untuk pelabelan manual, lengkap dengan teks induk. Kolom `segments` dan `label_notes` diisi manual.
+- `corpus-report.json`: jumlah dan kualitas data.
+
+### Penemu pola
+
+```bash
+npm run corpus:patterns   # membaca data/corpus/, menulis patterns.json dan suspects.jsonl
+```
+
+`patterns.json` memuat istilah yang khas pada teks terkoordinasi, nama brand yang dipecah dengan spasi untuk menghindari filter ("Garu da Ho ki" menjadi `garudahoki`), token mirip brand, domain yang dibagi banyak akun, kelompok akun yang berulang kali memposting teks sama, dan hari dengan lonjakan pembuatan akun (dihitung per platform, diurutkan menurut rasio teks duplikat; lonjakan saja bukan bukti, karena YouTube membuat channel baru saat orang pertama kali berkomentar). `suspects.jsonl` mendaftar akun yang punya bukti dari **minimal dua keluarga berbeda** (teks, akun, jaringan, waktu). Semuanya **kandidat untuk dicek manual, bukan label**: komentar yang menyalin slogan populer juga banyak yang sah.
+
+Teks yang berulang **dikelompokkan, tidak dibuang**: teks yang sama dari banyak akun adalah sinyal untuk buzzer dan spam judol. Kunci kelompok mengabaikan URL, mention, angka, tanda baca, emoji, dan huruf gaya unicode, jadi varian satu templat masuk kelompok yang sama. Teks pendek (di bawah 3 kata dan 15 karakter) tidak dikelompokkan.
+
+Pembagian `train`/`validation`/`test` (80/10/10) dilakukan **per thread**, sehingga balasan dan post induknya tidak terpisah antar split. Akun yang sama tetap bisa muncul di beberapa split. Catatan penting:
+
+- Timestamp YouTube tanpa API hanya perkiraan dari waktu relatif ("2 hari lalu"), jadi ditandai `time_precision: coarse` dan tidak ikut perhitungan burst.
+- `authorKey` berbeda per platform dengan sengaja, jadi akun tidak ditautkan lintas platform. Hanya YouTube komentar dan YouTube live chat yang berbagi kunci.
+- `max_burst_5min` pada live chat TikTok dan YouTube wajar tinggi (penonton aktif); bandingkan dengan akun lain di platform yang sama, bukan lintas platform.
+
+Parameter untuk segmen selain judol (buzzer, black campaign, SARA, dan lainnya) dijelaskan di [docs/negative-segments.md](docs/negative-segments.md).
+
+### Pelabelan
+
+```bash
+npm run corpus:label -- show --count 200    # baris sampel yang belum berlabel
+npm run corpus:label -- apply < batch.tsv   # tab: indeks, label, keyakinan[, catatan]
+npm run corpus:silver                       # melatih TF-IDF + regresi logistik, menandai seluruh korpus
+```
+
+Ada dua jenis label, dan keduanya **bukan label manusia**:
+
+- `labels-ai.jsonl`: dibuat model bahasa untuk baris `annotation-sample.csv` (`label_source: "ai"`). Skemanya multi-label (JUDOL_PROMO, JUDOL_DISKUSI, JUDOL_PARTISIPASI, SARA, TOXIC, KEKERASAN, SCAM, PORNO_SPAM, TUDUHAN, TEMPLAT, IKLAN, NONE, UNCERTAIN). Panduannya di `analysis/labeling-guide.md`.
+- `labels-silver.jsonl`: tebakan pengklasifikasi klasik (tanpa transformer) yang belajar dari label AI, untuk **seluruh** pesan (`label_source: "silver"`). Hanya label yang lolos validasi silang 5 lipat (presisi ≥ 0,65 dan recall ≥ 0,3) yang ditulis; sisanya ada di `silver-report.json` beserta angkanya. Label yang tidak lolos tidak muncul, jadi pesan tanpa label silver bukan berarti bersih.
+
+Gunakan keduanya untuk eksplorasi dan weak supervision. Untuk evaluasi yang bisa dipercaya, verifikasi sampel dengan `npm run corpus:label -- check` dan pakai label manusia sebagai standar.
+
+### Web pelabelan
+
+Aplikasi Next.js di `web/` (dari template shadcn-admin, desain tidak diubah) untuk melabeli pesan secara manual.
+
+```bash
+npm run corpus:sqlite   # sekali, dan setiap korpus dibangun ulang: data/corpus/corpus.sqlite (sekitar 1,4 GB, 4 menit)
+npm run web:install     # sekali; butuh Node 22 atau lebih baru, pnpm dipasang lewat corepack
+npm run web:dev         # http://127.0.0.1:3000 (hanya terbuka dari komputer ini)
+```
+
+- **Dashboard**: jumlah per label (AI, silver, manusia) dan, setelah kamu melabeli, presisi dan recall label otomatis terhadap label manusia.
+- **Antrean**: seluruh 2,6 juta pesan dengan filter platform, jenis, label silver, label AI, status, ukuran klaster, dan pencarian teks. Filternya ada di URL.
+- **Labeli**: satu pesan per layar dengan teks induk, konteks thread, dan saran mesin. Pintasan: `1`–`0` label, `I` iklan, `N` komen biasa, `U` tidak yakin, `H`/`M`/`L` keyakinan, `A` pakai saran, `Enter` simpan dan lanjut, `S` lewati, `B` kembali, `Esc` keluar dari kolom catatan.
+- **Ekspor**: label manusia sebagai JSONL (bentuk sama dengan `labels-ai.jsonl`, `label_source: "human"`) atau CSV.
+
+Label manusia disimpan di `data/labels/human.sqlite`, **di luar** `data/corpus/`, supaya tidak hilang saat korpus dibangun ulang. File itu tidak ikut Git, jadi cadangkan sendiri. Folder `web/` juga tidak ikut Git karena template-nya berlisensi berbayar. Halaman demo bawaan template masih ada dan bisa dibuka lewat URL (misalnya `/original/tasks`), tetapi tidak ditampilkan di sidebar; menambahkannya lagi cukup lewat `web/src/data/sidebar-data.tsx`.
 
 Isi `.env` sesuai kebutuhan:
 
@@ -127,7 +206,7 @@ Output:
 
 ### Live-chat Collection
 
-Collector membaca `data/raw/youtube/live-with-chat.json`; command ini tidak menjalankan discovery ulang dan tidak meminta `authorDetails`.
+Collector membaca `data/raw/youtube/live-with-chat.json`; command ini tidak menjalankan discovery ulang. `authorDetails` diminta hanya untuk membuat `authorKey` pseudonim dan peran chat (verified, owner, moderator, member).
 
 Snapshot adalah mode default dan mengambil satu halaman recent chat dari setiap stream:
 
@@ -180,7 +259,7 @@ Output global:
 - `data/raw/youtube/live-chat-text.csv` — hanya `textMessageEvent` non-kosong.
 - `data/reports/live-chat-collection.json` — statistik collection dan stream teratas.
 
-Collector menyimpan ID message, ID video/live-chat, teks, tipe event, dan timestamp. Nama author, channel author, URL, serta profile image tidak diminta atau disimpan.
+Collector menyimpan ID message, ID video/live-chat, teks, tipe event, timestamp, `authorKey`, dan peran chat penulis. Nama author, ID channel author, URL, serta profile image tidak disimpan.
 
 ### Continuous autonomous runner
 
@@ -246,6 +325,12 @@ Setiap video menghasilkan `metadata.json`, `comments.json`, dan `comments.csv` d
 npm run dataset -- collect:videos --force
 ```
 
+Tambahkan `--authors` untuk ikut menyimpan snapshot channel tiap penulis komentar (tanggal buat channel, subscriber, jumlah video) ke `accounts.json` dan `accountAgeDaysAtPost` ke tiap komentar. Ini memakai satu request `channels.list` per 50 penulis, dan hanya bisa dilakukan saat koleksi karena ID channel tidak disimpan:
+
+```bash
+npm run dataset -- collect:videos -- --authors
+```
+
 Satu video yang gagal tidak menghentikan batch. Error sementara (`429`, `500`, `502`, `503`, `504`, dan network timeout tertentu) memakai exponential backoff. Quota habis atau API key tidak valid menghentikan batch dengan checkpoint tersimpan.
 
 Untuk daftar video besar dari channel berita, gunakan daftar yang sudah dihasilkan tanpa mengubah `videos.txt`:
@@ -271,11 +356,11 @@ npm run youtube:no-api:setup
 npm run youtube:no-api:collect
 ```
 
-Runner hanya memilih video yang belum selesai pada checkpoint news-channel, menyimpan checkpoint setelah setiap tahap, dan menulis hasil ke format raw yang sama. Field identitas penulis dari library upstream (nama, channel ID, dan foto) sengaja tidak disimpan. Livestream aktif dibatasi 120 detik per eksekusi; replay chat yang tersedia dibaca sampai selesai.
+Runner hanya memilih video yang belum selesai pada checkpoint news-channel, menyimpan checkpoint setelah setiap tahap, dan menulis hasil ke format raw yang sama. Field identitas penulis dari library upstream (nama, channel ID, dan foto) tidak disimpan; channel ID hanya dipakai untuk membuat `authorKey`. Livestream aktif dibatasi 120 detik per eksekusi; replay chat yang tersedia dibaca sampai selesai.
 
 ## Threads post/reply collector
 
-Collector Python di `references/threads-collector/` memakai sesi browser lokal untuk membaca post publik dan respons pagination reply dari web Threads. Ia tidak melakukan post, like, follow, atau DM. Nama akun, handle, foto, bio, dan field profil lain tidak disimpan.
+Collector Python di `references/threads-collector/` memakai sesi browser lokal untuk membaca post publik dan respons pagination reply dari web Threads. Ia tidak melakukan post, like, follow, atau DM. Nama akun, handle, foto, dan bio tidak disimpan; penulis dicatat sebagai `authorKey` pseudonim beserta fitur akun di `accounts.json`.
 
 ```bash
 npm run threads:setup
@@ -345,7 +430,7 @@ npm run tiktok:test:python -- --username https://www.tiktok.com/@namaakun/live -
 npm run tiktok:test:python -- --username namaakun --until-end
 ```
 
-Gunakan `--until-end` untuk mengumpulkan hingga livestream berakhir. Test Python menulis setiap chat baru seketika ke `data/raw/tiktok/<roomId>-<timestamp>.csv` dan `.jsonl`. JSON Lines dipakai agar satu record JSON dapat di-append dan di-flush saat chat diterima, sehingga chat yang sudah tertangkap tidak hilang bila proses dihentikan. Kedua file memuat teks, ID pesan, room ID, waktu, URL LIVE, dan provenance `source: tiktok`; informasi akun/pengirim tidak disimpan.
+Gunakan `--until-end` untuk mengumpulkan hingga livestream berakhir. Test Python menulis setiap chat baru seketika ke `data/raw/tiktok/<roomId>-<timestamp>.csv` dan `.jsonl`. JSON Lines dipakai agar satu record JSON dapat di-append dan di-flush saat chat diterima, sehingga chat yang sudah tertangkap tidak hilang bila proses dihentikan. Kedua file memuat teks, ID pesan, room ID, waktu, URL LIVE, provenance `source: tiktok`, serta `authorKey` dan fitur akun pengirim (follower, following, verified, peran). Username, nama tampilan, dan bio pengirim tidak disimpan.
 
 Kedua library bersifat tidak resmi dan berlisensi AGPL. Test ini belum menambahkan dependency mereka ke aplikasi utama ataupun memasukkan TikTok ke pipeline dataset. Lanjutkan integrasi hanya setelah memilih connector dan meninjau kewajiban lisensinya.
 
@@ -415,4 +500,6 @@ CSV dibaca/ditulis secara streaming dan JSON dataset ditulis secara streaming. T
 
 ## Kebijakan data
 
-Gunakan hanya data yang secara hukum dan kebijakan platform boleh dipakai. Pastikan lisensi, attribution, retention, privasi, dan redistribusi setiap dataset diperiksa oleh pengguna. Collector sengaja tidak menyimpan nama author, URL channel, atau profile image karena tidak diperlukan untuk tujuan teks. Jangan commit dataset besar atau `.env`.
+Gunakan hanya data yang secara hukum dan kebijakan platform boleh dipakai. Pastikan lisensi, attribution, retention, privasi, dan redistribusi setiap dataset diperiksa oleh pengguna. Collector tidak menyimpan nama author, handle, URL channel, isi bio, atau profile image. Penulis dicatat sebagai `authorKey`, yaitu hash ber-salt dari ID akun, ditambah fitur akun yang tidak mengidentifikasi (umur akun, jumlah follower, bentuk handle). Ini diperlukan untuk segmen yang tidak bisa dilabeli dari teks saja, seperti buzzer dan black campaign.
+
+Salt ada di `data/private/author-salt.txt`. Salin file itu ke setiap mesin yang ikut mengumpulkan data agar akun yang sama mendapat kunci yang sama, dan jangan bagikan bersama dataset. Pseudonimisasi mengurangi risiko privasi tetapi tidak menghapusnya. Jangan commit dataset besar, `data/private/`, atau `.env`.

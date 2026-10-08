@@ -7,18 +7,22 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from playwright.async_api import async_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from chrome_path import chrome_path  # noqa: E402
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROFILE_PATH = PROJECT_ROOT / "data/private/x-chrome-browser-profile"
 COOKIE_PATH = PROJECT_ROOT / "data/private/x-cookies.json"
-CHROME_PATH = Path("/usr/bin/google-chrome")
+CHROME_PATH = chrome_path()
 REQUIRED_COOKIE_NAMES = {"auth_token", "ct0"}
-# A retired headless Brave collector still occupies the IPv4 loopback port.
-# The dedicated Chrome profile binds its DevTools endpoint on IPv6 loopback.
-CDP_ENDPOINT = "http://[::1]:9223"
+# On the Linux host a retired headless Brave collector still occupies the IPv4 loopback port,
+# so the dedicated Chrome profile binds its DevTools endpoint on IPv6 loopback there.
+CDP_ENDPOINT = os.environ.get("X_CDP_ENDPOINT") or ("http://127.0.0.1:9223" if sys.platform == "win32" else "http://[::1]:9223")
 
 
 def atomic_json(path, value):

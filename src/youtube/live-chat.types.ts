@@ -7,6 +7,11 @@ export interface RawLiveChatMessage {
   messageType: string;
   collectedAt: string;
   hasDisplayContent?: boolean;
+  authorKey?: string;
+  authorIsVerified?: boolean;
+  authorIsChatOwner?: boolean;
+  authorIsChatModerator?: boolean;
+  authorIsChatSponsor?: boolean;
 }
 
 export interface YouTubeLiveChatMessageItem {
@@ -16,6 +21,13 @@ export interface YouTubeLiveChatMessageItem {
     publishedAt?: string;
     displayMessage?: string;
     hasDisplayContent?: boolean;
+  };
+  authorDetails?: {
+    channelId?: string;
+    isVerified?: boolean;
+    isChatOwner?: boolean;
+    isChatModerator?: boolean;
+    isChatSponsor?: boolean;
   };
 }
 

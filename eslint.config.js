@@ -5,7 +5,7 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ["dist/**", "data/**", "references/**"],
+    ignores: ["dist/**", "data/**", "references/**", "analysis/.venv/**", "web/**"],
   },
   {
     files: ["scripts/**/*.mjs"],

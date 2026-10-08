@@ -42,3 +42,10 @@ data/**
 !data/**/.gitkeep
 !data/input/videos.txt
 !data/input/dataset.config.json
+
+# Licensed admin template (shadcnblocks): do not publish
+/web/
+
+# Transformer venv and fine-tuned weights
+/analysis/.venv-gpu/
+/analysis/models/

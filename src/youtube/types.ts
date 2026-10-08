@@ -38,6 +38,7 @@ export interface YouTubeCommentThreadItem {
         textDisplay?: string;
         publishedAt?: string;
         likeCount?: number;
+        authorChannelId?: { value?: string };
       };
     };
     totalReplyCount?: number;
@@ -51,6 +52,7 @@ export interface YouTubeCommentItem {
     textDisplay?: string;
     publishedAt?: string;
     likeCount?: number;
+    authorChannelId?: { value?: string };
   };
 }
 
@@ -87,8 +89,32 @@ export type DiscoveredLiveVideo = DiscoveredLivestream;
 export interface YouTubeChannelItem {
   id: string;
   snippet?: {
+    title?: string;
+    description?: string;
+    publishedAt?: string;
     country?: string;
   };
+  statistics?: {
+    subscriberCount?: string;
+    hiddenSubscriberCount?: boolean;
+    videoCount?: string;
+    viewCount?: string;
+  };
+}
+
+/** Channel features of one comment author, keyed by pseudonym instead of channel ID. */
+export interface YouTubeAccountSnapshot {
+  authorKey: string;
+  platform: "youtube";
+  accountCreatedAt?: string;
+  subscriberCount?: number;
+  hiddenSubscriberCount: boolean;
+  videoCount?: number;
+  viewCount?: number;
+  country?: string;
+  hasBio: boolean;
+  displayNameHasBrandPattern: boolean;
+  observedAt: string;
 }
 
 export interface VideoMetadata {
@@ -107,6 +133,8 @@ export interface YouTubeCommentRecord extends DatasetRecord {
     youtubeCommentId: string;
     likeCount: number;
     parentCommentId?: string;
+    authorKey?: string;
+    accountAgeDaysAtPost?: number;
   };
 }
 
@@ -148,4 +176,5 @@ export interface VideoCollectionOptions {
   inputPath?: string;
   limit?: number;
   allComments?: boolean;
+  withAuthors?: boolean;
 }

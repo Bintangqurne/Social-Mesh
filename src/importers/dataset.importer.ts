@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import type { DatasetRecord, DatasetSource } from "../datasets/dataset.types.js";
 import { readJson } from "../utils/file.js";
+import { logger } from "../utils/logger.js";
 import { readCsvRows } from "./csv.importer.js";
 import { readJsonRows } from "./json.importer.js";
 import { datasetConfigSchema, type DatasetConfig, type DatasetMapping } from "./types.js";
@@ -55,6 +57,11 @@ export class DatasetImporter {
     for (const mapping of config.datasets) {
       const filePath = path.resolve(root, mapping.file);
       ensureInsideDirectory(root, filePath);
+      if (!existsSync(filePath)) {
+        // The same config is shared by machines that hold different downloads.
+        logger.warn(`Skipping ${mapping.name}: ${mapping.file} is not in ${root}.`);
+        continue;
+      }
       const rows = await readRows(filePath);
       const source = inferSource(mapping);
 

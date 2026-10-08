@@ -18,6 +18,11 @@ export const LIVE_CHAT_CSV_HEADERS = [
   "publishedAt",
   "messageType",
   "collectedAt",
+  "authorKey",
+  "authorIsVerified",
+  "authorIsChatOwner",
+  "authorIsChatModerator",
+  "authorIsChatSponsor",
 ];
 
 export function liveChatMessageToCsvRow(
@@ -31,6 +36,11 @@ export function liveChatMessageToCsvRow(
     publishedAt: message.publishedAt,
     messageType: message.messageType,
     collectedAt: message.collectedAt,
+    authorKey: message.authorKey ?? "",
+    authorIsVerified: message.authorIsVerified ?? "",
+    authorIsChatOwner: message.authorIsChatOwner ?? "",
+    authorIsChatModerator: message.authorIsChatModerator ?? "",
+    authorIsChatSponsor: message.authorIsChatSponsor ?? "",
   };
 }
 

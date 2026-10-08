@@ -5,8 +5,14 @@ import { getEnvironment } from "../config/env.js";
 import { writeCsv } from "../exporters/csv.exporter.js";
 import { logger } from "../utils/logger.js";
 import { readJson, readNonEmptyLines, writeJson } from "../utils/file.js";
+import type { ChannelProfileService } from "./channel-profile.service.js";
 import { CommentService } from "./comment.service.js";
-import type { CollectionProgress, VideoCollectionOptions, YouTubeCommentRecord } from "./types.js";
+import type {
+  CollectionProgress,
+  VideoCollectionOptions,
+  YouTubeAccountSnapshot,
+  YouTubeCommentRecord,
+} from "./types.js";
 import { YouTubeRequestError } from "./types.js";
 import { VideoService } from "./video.service.js";
 
@@ -38,13 +44,31 @@ function rawCommentCsvRow(record: YouTubeCommentRecord): Record<string, unknown>
     videoId: record.videoId,
     publishedAt: record.publishedAt ?? "",
     likeCount: record.metadata.likeCount,
+    authorKey: record.metadata.authorKey ?? "",
   };
+}
+
+const DAY_MILLISECONDS = 86_400_000;
+
+export function applyAccountAge(
+  records: YouTubeCommentRecord[],
+  accounts: YouTubeAccountSnapshot[],
+): void {
+  const createdAt = new Map(accounts.map((account) => [account.authorKey, account.accountCreatedAt]));
+  for (const record of records) {
+    const posted = Date.parse(record.publishedAt ?? "");
+    const joined = Date.parse(createdAt.get(record.metadata.authorKey ?? "") ?? "");
+    if (Number.isFinite(posted) && Number.isFinite(joined)) {
+      record.metadata.accountAgeDaysAtPost = Math.floor((posted - joined) / DAY_MILLISECONDS);
+    }
+  }
 }
 
 export class CollectorService {
   constructor(
     private readonly comments: CommentService,
     private readonly videos: VideoService,
+    private readonly profiles?: ChannelProfileService,
   ) {}
 
   async collectFromInput(options: VideoCollectionOptions): Promise<void> {
@@ -74,11 +98,17 @@ export class CollectorService {
         const metadata = await this.videos.getMetadata(videoId);
         const records = await this.comments.collect(videoId, options.allComments);
         const videoDirectory = path.join(youtubeRoot, "videos", videoId);
+        if (options.withAuthors && this.profiles) {
+          const accounts = await this.profiles.snapshots(this.comments.collectedAuthors());
+          applyAccountAge(records, accounts);
+          await writeJson(path.join(videoDirectory, "accounts.json"), accounts);
+          logger.info(`Author snapshots: ${accounts.length}`);
+        }
         await writeJson(path.join(videoDirectory, "metadata.json"), metadata);
         await writeJson(path.join(videoDirectory, "comments.json"), records);
         await writeCsv(
           path.join(videoDirectory, "comments.csv"),
-          ["id", "text", "videoId", "publishedAt", "likeCount"],
+          ["id", "text", "videoId", "publishedAt", "likeCount", "authorKey"],
           records.map(rawCommentCsvRow),
         );
 

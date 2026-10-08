@@ -2,6 +2,8 @@
 """Resume news-video comments and chats through the two vendored reference tools."""
 
 import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
 import json
@@ -23,8 +25,10 @@ VIDEO_ID_PATTERN = __import__("re").compile(r"^[A-Za-z0-9_-]{6,20}$")
 
 sys.path.insert(0, str(PROJECT_ROOT / "references/youtube-comment-downloader"))
 sys.path.insert(0, str(PROJECT_ROOT / "references/chat-downloader"))
+sys.path.insert(0, str(PROJECT_ROOT / "references/shared"))
 
 from youtube_comment_downloader import SORT_BY_RECENT, YoutubeCommentDownloader  # noqa: E402
+from author_key import author_key, has_brand_pattern  # noqa: E402
 from chat_downloader import ChatDownloader  # noqa: E402
 from chat_downloader.errors import (  # noqa: E402
     ChatDisabled,
@@ -151,6 +155,14 @@ def collect_comments(video_id):
         }
         if parent_id:
             metadata["parentCommentId"] = parent_id
+        key = author_key("youtube", raw.get("channel"))
+        if key:
+            metadata["authorKey"] = key
+            metadata["displayNameHasBrandPattern"] = has_brand_pattern(raw.get("author"))
+        if raw.get("heart"):
+            metadata["creatorHearted"] = True
+        if not is_reply:
+            metadata["replyCount"] = parse_like_count(raw.get("replies"))
         published_at = iso_from_seconds(raw.get("time_parsed"))
         record = {
             "id": comment_id,
@@ -184,10 +196,11 @@ def save_comments(video, records):
         "videoId": video_id,
         "publishedAt": item.get("publishedAt", ""),
         "likeCount": item["metadata"]["likeCount"],
+        "authorKey": item["metadata"].get("authorKey", ""),
     } for item in records]
     atomic_json(directory / "metadata.json", metadata)
     atomic_json(directory / "comments.json", records)
-    atomic_csv(directory / "comments.csv", ["id", "text", "videoId", "publishedAt", "likeCount"], rows)
+    atomic_csv(directory / "comments.csv", ["id", "text", "videoId", "publishedAt", "likeCount", "authorKey"], rows)
 
 
 def mark_official_comment_complete(progress_path, video_id):
@@ -225,7 +238,17 @@ def collect_chat(video_id, live_seconds):
             if message_id in seen:
                 continue
             seen.add(message_id)
+            author = raw.get("author") or {}
+            badges = {str(badge.get("title", "")).lower() for badge in author.get("badges") or [] if isinstance(badge, dict)}
+            key = author_key("youtube", author.get("id"))
             records.append({
+                **({
+                    "authorKey": key,
+                    "authorIsVerified": "verified" in badges,
+                    "authorIsChatOwner": "owner" in badges,
+                    "authorIsChatModerator": "moderator" in badges,
+                    "authorIsChatSponsor": any("member" in badge for badge in badges),
+                } if key else {}),
                 "messageId": message_id,
                 "videoId": video_id,
                 "liveChatId": f"innertube:{video_id}",
@@ -278,7 +301,8 @@ def save_chat(video, records, status):
     }
     atomic_json(directory / "messages.json", records)
     atomic_csv(directory / "messages.csv", [
-        "messageId", "videoId", "liveChatId", "text", "publishedAt", "messageType", "collectedAt"
+        "messageId", "videoId", "liveChatId", "text", "publishedAt", "messageType", "collectedAt",
+        "authorKey", "authorIsVerified", "authorIsChatOwner", "authorIsChatModerator", "authorIsChatSponsor",
     ], rows)
     atomic_json(directory / "metadata.json", metadata)
     atomic_json(directory / "checkpoint.json", checkpoint)
@@ -289,13 +313,14 @@ def main():
     parser = argparse.ArgumentParser(description="Collect pending YouTube comments and chats without the official API")
     parser.add_argument("--limit", type=int, help="Process at most this many pending videos")
     parser.add_argument("--video-id", help="Collect one additional YouTube video ID without changing the news input list")
-    parser.add_argument("--delay", type=float, default=1.0, help="Delay between videos in seconds")
+    parser.add_argument("--delay", type=float, default=1.0, help="Delay before each video request in seconds")
+    parser.add_argument("--workers", type=int, default=4, help="Videos whose comments are fetched in parallel")
     parser.add_argument("--live-seconds", type=float, default=120.0, help="Maximum collection time for a currently live video")
     args = parser.parse_args()
     if args.limit is not None and args.limit <= 0:
         parser.error("--limit must be positive")
-    if args.delay < 0 or args.live_seconds <= 0:
-        parser.error("--delay must be non-negative and --live-seconds must be positive")
+    if args.delay < 0 or args.live_seconds <= 0 or args.workers < 1:
+        parser.error("--delay must be non-negative, --live-seconds positive, and --workers at least 1")
 
     if args.video_id is not None and not VIDEO_ID_PATTERN.fullmatch(args.video_id):
         parser.error("--video-id must be a valid YouTube video ID")
@@ -319,28 +344,61 @@ def main():
             if item in videos_by_id
             and (item not in completed or (item in comments_done and item not in chat_done))
         ]
+    counts = load_json(DATA_ROOT / "input/video-stats-cache.json", {})
+    if counts and not args.video_id:
+        # Known comment counts: skip videos with none, and take the busiest first.
+        targets = [video for video in targets if counts.get(video["videoId"], 1) > 0]
+        targets.sort(key=lambda video: -counts.get(video["videoId"], 0))
     if args.limit is not None:
         targets = targets[:args.limit]
     print(f"Pending videos selected: {len(targets)}", flush=True)
 
-    for index, video in enumerate(targets, 1):
-        if STOP_REQUESTED:
-            break
-        video_id = video["videoId"]
-        print(f"[{index}/{len(targets)}] {video_id}", flush=True)
+    def fetch_comments(video_id):
+        """Runs in a worker thread; only returns data, so all file writes stay on the main thread."""
+        if args.delay > 0:
+            time.sleep(args.delay)
+        try:
+            return collect_comments(video_id), None
+        except Exception as error:  # Upstream libraries expose several request/parser exceptions.
+            return None, error
 
-        if video_id not in comments_done:
-            try:
-                comments = collect_comments(video_id)
-                save_comments(video, comments)
-                comments_done.add(video_id)
-                progress["commentsCompleted"] = sorted(comments_done)
-                remove_failure(progress, "commentsFailed", video_id)
-                if video_id in videos_by_id:
-                    mark_official_comment_complete(official_path, video_id)
-                print(f"  comments: {len(comments)}", flush=True)
-            except Exception as error:  # Upstream libraries expose several request/parser exceptions.
-                if official_failures.get(video_id) == "commentsDisabled":
+    def already_collected(video_id):
+        return (YOUTUBE_ROOT / "videos" / video_id / "comments.json").exists()
+
+    window = deque()
+    feed = iter(enumerate(targets, 1))
+
+    def refill(pool):
+        while len(window) < args.workers * 2 and not STOP_REQUESTED:
+            item = next(feed, None)
+            if item is None:
+                return
+            index, video = item
+            video_id = video["videoId"]
+            needs_comments = video_id not in comments_done and not already_collected(video_id)
+            window.append((index, video, pool.submit(fetch_comments, video_id) if needs_comments else None))
+
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        refill(pool)
+        while window:
+            index, video, future = window.popleft()
+            refill(pool)
+            video_id = video["videoId"]
+            if STOP_REQUESTED:
+                break
+
+            if future is not None:
+                print(f"[{index}/{len(targets)}] {video_id}", flush=True)
+                comments, error = future.result()
+                if error is None:
+                    save_comments(video, comments)
+                    comments_done.add(video_id)
+                    progress["commentsCompleted"] = sorted(comments_done)
+                    remove_failure(progress, "commentsFailed", video_id)
+                    if video_id in videos_by_id:
+                        mark_official_comment_complete(official_path, video_id)
+                    print(f"  comments: {len(comments)}", flush=True)
+                elif official_failures.get(video_id) == "commentsDisabled":
                     save_comments(video, [])
                     comments_done.add(video_id)
                     progress["commentsCompleted"] = sorted(comments_done)
@@ -351,9 +409,16 @@ def main():
                 else:
                     set_failure(progress, "commentsFailed", video_id, f"{type(error).__name__}: {error}")
                     print(f"  comments failed: {type(error).__name__}: {error}", flush=True)
-            save_no_api_progress(progress)
+                save_no_api_progress(progress)
 
-        if video_id not in chat_done:
+            if video_id in chat_done:
+                continue
+            if not (video.get("actualStartTime") or video.get("activeLiveChatId")):
+                # Only streams have a chat replay; asking for one on an ordinary upload always fails.
+                chat_done.add(video_id)
+                progress["chatUnavailable"] = sorted(set(progress["chatUnavailable"]) | {video_id})
+                save_no_api_progress(progress)
+                continue
             try:
                 messages, status = collect_chat(video_id, args.live_seconds)
                 save_chat(video, messages, status)
@@ -371,9 +436,6 @@ def main():
                 update_live_global_progress(video_id, "failed")
                 print(f"  chat failed: {type(error).__name__}: {error}", flush=True)
             save_no_api_progress(progress)
-
-        if args.delay > 0 and index < len(targets) and not STOP_REQUESTED:
-            time.sleep(args.delay)
 
     official = load_json(official_path)
     print(

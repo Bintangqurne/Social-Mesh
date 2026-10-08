@@ -1,20 +1,25 @@
 import json
+import os
 import unittest
 
-from threads_parser import extract_threads_records
+os.environ["AUTHOR_HASH_SALT"] = "test-salt"
+
+from threads_parser import extract_threads_records  # noqa: E402
 
 
 class ThreadsParserTest(unittest.TestCase):
-    def test_extracts_only_target_root_and_direct_replies_without_identity(self):
+    def test_extracts_only_target_root_and_direct_replies_with_pseudonymous_authors(self):
         payload = {
             "data": {
                 "media": {
                     "pk": "100",
                     "code": "ROOT",
                     "caption": {"text": "Isi post"},
-                    "user": {"username": "secret"},
+                    "like_count": 12,
+                    "user": {"pk": "9001", "username": "secret", "is_verified": True},
                     "text_post_app_info": {
                         "is_reply": False,
+                        "direct_reply_count": 1,
                         "direct_replies": {
                             "edges": [{
                                 "node": {
@@ -24,7 +29,7 @@ class ThreadsParserTest(unittest.TestCase):
                                                 "pk": "101",
                                                 "code": "REPLY",
                                                 "caption": {"text": "Isi balasan"},
-                                                "user": {"username": "also-secret"},
+                                                "user": {"pk": "9002", "username": "also-secret88"},
                                                 "text_post_app_info": {
                                                     "is_reply": True,
                                                     "reply_level": 1,
@@ -49,15 +54,25 @@ class ThreadsParserTest(unittest.TestCase):
                 },
             }
         }
-        records = extract_threads_records(payload, "https://www.threads.net/@a/post/ROOT")
+        accounts = {}
+        records = extract_threads_records(payload, "https://www.threads.net/@a/post/ROOT", accounts=accounts)
         by_id = {record["id"]: record for record in records}
         self.assertEqual(set(by_id), {"100", "101"})
         self.assertEqual(by_id["100"]["recordType"], "post")
         self.assertEqual(by_id["101"]["recordType"], "reply")
         self.assertEqual(by_id["101"]["replyLevel"], 1)
         self.assertNotIn("999", by_id)
-        self.assertNotIn("secret", json.dumps(records))
-        self.assertNotIn("user", json.dumps(records))
+        self.assertEqual(by_id["100"]["sourceUrl"], "https://www.threads.net/@_/post/ROOT")
+        self.assertEqual((by_id["100"]["likeCount"], by_id["100"]["replyCount"]), (12, 1))
+        self.assertRegex(by_id["100"]["authorKey"], r"^[0-9a-f]{20}$")
+        self.assertNotEqual(by_id["100"]["authorKey"], by_id["101"]["authorKey"])
+        self.assertEqual(set(accounts), {by_id["100"]["authorKey"], by_id["101"]["authorKey"]})
+        self.assertTrue(accounts[by_id["100"]["authorKey"]]["isVerified"])
+        self.assertEqual(accounts[by_id["101"]["authorKey"]]["handleTrailingDigits"], 2)
+        for stored in (records, list(accounts.values())):
+            self.assertNotIn("secret", json.dumps(stored))
+            self.assertNotIn("user", json.dumps(stored))
+            self.assertNotIn("9001", json.dumps(stored))
 
     def test_deduplicates_entities(self):
         post = {"pk": "200", "code": "POST", "caption": {"text": "Sama"}}

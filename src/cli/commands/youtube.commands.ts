@@ -3,6 +3,7 @@ import path from "node:path";
 import { getEnvironment } from "../../config/env.js";
 import { readJson, readNonEmptyLines, writeJson } from "../../utils/file.js";
 import { logger } from "../../utils/logger.js";
+import { ChannelProfileService } from "../../youtube/channel-profile.service.js";
 import { CollectorService } from "../../youtube/collector.service.js";
 import { CommentService } from "../../youtube/comment.service.js";
 import { DiscoveryService } from "../../youtube/discovery.service.js";
@@ -73,6 +74,7 @@ export class YouTubeCommands {
     const collector = new CollectorService(
       new CommentService(this.client),
       new VideoService(this.client),
+      new ChannelProfileService(this.client),
     );
     await collector.collectFromInput(options);
     this.printQuota();

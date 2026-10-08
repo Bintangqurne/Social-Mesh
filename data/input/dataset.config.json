@@ -12,6 +12,41 @@
       "file": "indotoxic2024_annotated_data_v2_final.csv",
       "textColumn": "text",
       "source": "manual"
+    },
+    {
+      "name": "indotoxic2024-hf-aggregated",
+      "file": "indotoxic2024_aggregated.csv",
+      "textColumn": "text",
+      "labelColumn": "label",
+      "source": "huggingface"
+    },
+    {
+      "name": "hate-twitter-id-train",
+      "file": "hate_twitter_train.csv",
+      "textColumn": "text",
+      "labelColumn": "label",
+      "source": "huggingface"
+    },
+    {
+      "name": "hate-twitter-id-validation",
+      "file": "hate_twitter_validation.csv",
+      "textColumn": "text",
+      "labelColumn": "label",
+      "source": "huggingface"
+    },
+    {
+      "name": "hate-twitter-id-test",
+      "file": "hate_twitter_test.csv",
+      "textColumn": "text",
+      "labelColumn": "label",
+      "source": "huggingface"
+    },
+    {
+      "name": "gambling-id-captions",
+      "file": "gambling_id_labeled.csv",
+      "textColumn": "text",
+      "labelColumn": "label",
+      "source": "huggingface"
     }
   ]
 }

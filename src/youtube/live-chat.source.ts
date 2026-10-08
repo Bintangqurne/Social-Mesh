@@ -1,4 +1,5 @@
 import { getEnvironment } from "../config/env.js";
+import { authorKey } from "../utils/author-key.js";
 import type {
   LiveChatPage,
   LiveChatSource,
@@ -20,7 +21,7 @@ export class PollingLiveChatSource implements LiveChatSource {
   ): Promise<LiveChatPage> {
     const params: Record<string, string | number> = {
       liveChatId,
-      part: "snippet",
+      part: "snippet,authorDetails",
       maxResults: getEnvironment().LIVE_CHAT_MAX_RESULTS,
     };
     if (pageToken) params.pageToken = pageToken;
@@ -41,6 +42,15 @@ export class PollingLiveChatSource implements LiveChatSource {
         messageType: snippet.type ?? "unknown",
         collectedAt,
       };
+      const author = item.authorDetails;
+      const key = authorKey("youtube", author?.channelId);
+      if (key) {
+        message.authorKey = key;
+        message.authorIsVerified = author?.isVerified === true;
+        message.authorIsChatOwner = author?.isChatOwner === true;
+        message.authorIsChatModerator = author?.isChatModerator === true;
+        message.authorIsChatSponsor = author?.isChatSponsor === true;
+      }
       messages.push(
         snippet.hasDisplayContent === undefined
           ? message

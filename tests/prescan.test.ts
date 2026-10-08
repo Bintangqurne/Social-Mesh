@@ -112,6 +112,17 @@ describe("explainable judol detector", () => {
     });
   });
 
+  it("does not flag ordinary words that merely end in win, slot, or bet", () => {
+    expect(extractSuspiciousTerms("twin edwin darwin better debet")).toEqual([]);
+    expect(extractSuspiciousTerms("cadas138 berkah99 menangwin88")).toEqual(["cadas138", "berkah99", "menangwin88"]);
+  });
+
+  it("recognises togel and lottery promotion as gambling", () => {
+    expect(detectJudolMessage("LIVE DRAW TOTO MACAU hari ini bandar togel depo 10rb").matchedSignals)
+      .toEqual(expect.arrayContaining(["gambling:togel", "gambling:live-draw", "gambling:toto-market"]));
+    expect(detectJudolMessage("kita nonton twin towers bareng").matchedSignals).toEqual([]);
+  });
+
   it("extracts URL and destination forms", () => {
     expect(extractUrls("cek https://xyz88.com atau t.me/promonya")).toHaveLength(2);
   });

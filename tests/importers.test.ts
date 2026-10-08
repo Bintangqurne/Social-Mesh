@@ -28,6 +28,22 @@ describe("local dataset importer", () => {
     expect(records[1]).toMatchObject({ source: "huggingface", sourceDataset: "huggingface-export" });
   });
 
+  it("skips configured files that are not on this machine instead of failing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "judol-import-"));
+    const imported = path.join(root, "imported");
+    await mkdir(imported);
+    await writeFile(path.join(imported, "here.csv"), "text,label\nhalo,0\n", "utf8");
+    const configPath = path.join(root, "dataset.config.json");
+    await writeFile(configPath, JSON.stringify({
+      datasets: [
+        { name: "elsewhere", file: "only-on-linux.csv", textColumn: "text" },
+        { name: "here", file: "here.csv", textColumn: "text", labelColumn: "label" },
+      ],
+    }), "utf8");
+    const records = await new DatasetImporter().import(configPath, imported);
+    expect(records.map((record) => record.sourceDataset)).toEqual(["here"]);
+  });
+
   it("rejects mappings that escape the imported directory", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "judol-import-"));
     const imported = path.join(root, "imported");

@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { progressPathForInput, validateVideoIds } from "../src/youtube/collector.service.js";
@@ -41,6 +43,6 @@ describe("YouTube phase", () => {
     expect(progressPathForInput("/tmp/raw/youtube", "/tmp/input/news-ids.txt", false))
       .toMatch(/progress-news-ids-[a-f0-9]{12}\.json$/u);
     expect(progressPathForInput("/tmp/raw/youtube", "/tmp/input/videos.txt", true))
-      .toBe("/tmp/raw/youtube/progress.json");
+      .toBe(path.join("/tmp/raw/youtube", "progress.json"));
   });
 });

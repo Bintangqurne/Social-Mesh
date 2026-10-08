@@ -21,6 +21,7 @@ YouTube commands:
   discover:live     Discover active livestreams in Indonesia
   prescan:live      Rank livestreams by judol promotion indications
   collect:videos    Collect comments and replies from a video-ID list
+                    (--authors also snapshots each author's channel age and size)
   collect:live      Collect live-chat messages (snapshot by default)
   run:continuous    Discover, prescan, collect, and combine until stopped
   generate:synthetic Generate deterministic synthetic Indonesian training data
@@ -85,6 +86,7 @@ function videoCollectionOptions(flags: string[]): VideoCollectionOptions {
   const inputPath = flagValue(flags, "--input");
   return {
     force: flags.includes("--force"),
+    withAuthors: flags.includes("--authors"),
     ...(inputPath ? { inputPath } : {}),
     ...(all ? { limit: Number.MAX_SAFE_INTEGER, allComments: true } : limit === undefined ? {} : { limit }),
   };

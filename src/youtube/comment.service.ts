@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { getEnvironment } from "../config/env.js";
+import { authorKey } from "../utils/author-key.js";
 import { sleep } from "../utils/sleep.js";
 import type {
   YouTubeCommentItem,
@@ -13,7 +14,15 @@ import type { YouTubeClient } from "./youtube.client.js";
 export class CommentService {
   constructor(private readonly client: Pick<YouTubeClient, "get">) {}
 
+  /** Channel IDs seen during the last collect(), keyed by pseudonym; never persisted. */
+  private authors = new Map<string, string>();
+
+  collectedAuthors(): Map<string, string> {
+    return this.authors;
+  }
+
   async collect(videoId: string, allComments = false): Promise<YouTubeCommentRecord[]> {
+    this.authors = new Map();
     const { MAX_COMMENTS_PER_VIDEO, COMMENT_REQUEST_DELAY_MS } = getEnvironment();
     const maximum = allComments ? Number.POSITIVE_INFINITY : MAX_COMMENTS_PER_VIDEO;
     const records: YouTubeCommentRecord[] = [];
@@ -75,6 +84,9 @@ export class CommentService {
     const youtubeCommentId = comment?.id ?? randomUUID();
     if (seen.has(youtubeCommentId)) return youtubeCommentId;
     seen.add(youtubeCommentId);
+    const channelId = snippet.authorChannelId?.value;
+    const key = authorKey("youtube", channelId);
+    if (key && channelId) this.authors.set(key, channelId);
     records.push({
       id: youtubeCommentId,
       text: snippet.textDisplay,
@@ -86,6 +98,7 @@ export class CommentService {
         youtubeCommentId,
         likeCount: snippet.likeCount ?? 0,
         ...(parentCommentId ? { parentCommentId } : {}),
+        ...(key ? { authorKey: key } : {}),
       },
     });
     return youtubeCommentId;

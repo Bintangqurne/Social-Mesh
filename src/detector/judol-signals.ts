@@ -9,6 +9,11 @@ export const GAMBLING_PATTERNS: NamedPattern[] = [
   ["betting", /\bbetting\b/u],
   ["casino", /\bcasino\b/u],
   ["judol", /\bjudol\b/u],
+  ["togel", /\btogel\b/u],
+  ["toto-market", /\btoto\s+(?:macau|hk|sgp|sdy|hongkong)\b/u],
+  ["live-draw", /\blive\s+draw\b/u],
+  ["lotto", /\blotto\b/u],
+  ["bandar", /\bbandar\s+(?:togel|bola|slot|judi|casino)\b/u],
   ["slot", /\bslot\b/u],
   ["gacor", /\bgacor\b/u],
   ["bet", /\bbet\b/u],
@@ -75,11 +80,9 @@ export function extractUrls(text: string): string[] {
 export function extractSuspiciousTerms(text: string): string[] {
   const tokens = text.match(/[a-z0-9]+/gu) ?? [];
   const suspicious = tokens.filter((token) => {
-    if (/^[a-z]+(?:\d+)?(?:77|88|99|123)$/u.test(token)) return true;
-    if (/^(?:[a-z0-9]+(?:bet|slot|win|gacor)|(?:bet|slot|win|gacor)\d+)$/u.test(token)) {
-      return !["bet", "slot", "win", "gacor"].includes(token);
-    }
-    return false;
+    if (/^[a-z]+(?:\d+)?(?:77|88|99|123|138|168|188|303|777|789|888|999)$/u.test(token)) return true;
+    // Plain words end in "win" or "slot" too ("twin", "edwin"), so those suffixes need a number.
+    return /^(?:[a-z0-9]{3,}bet|[a-z0-9]+(?:win|slot|gacor)\d+|(?:bet|slot|win|gacor)\d+)$/u.test(token);
   });
   return [...new Set(suspicious)];
 }

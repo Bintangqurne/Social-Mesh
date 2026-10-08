@@ -10,9 +10,12 @@ from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from chrome_path import chrome_path  # noqa: E402
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROFILE_PATH = PROJECT_ROOT / "data/private/threads-browser-profile"
-CHROME_PATH = "/usr/bin/google-chrome"
+CHROME_PATH = str(chrome_path())
 
 
 def walk(value, path="root"):

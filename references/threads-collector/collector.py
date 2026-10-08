@@ -13,7 +13,9 @@ from urllib.parse import urlparse, urlunparse
 
 from playwright.async_api import async_playwright
 
-from threads_parser import extract_threads_records
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
+from chrome_path import chrome_path  # noqa: E402
+from threads_parser import anonymous_url, extract_threads_records
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -21,9 +23,11 @@ OUTPUT_ROOT = PROJECT_ROOT / "data/raw/threads"
 PROFILE_PATH = PROJECT_ROOT / "data/private/threads-browser-profile"
 DEFAULT_INPUT = PROJECT_ROOT / "data/input/threads-posts.txt"
 PROGRESS_PATH = OUTPUT_ROOT / "progress.json"
-CHROME_PATH = Path("/usr/bin/google-chrome")
+CHROME_PATH = chrome_path()
 THREADS_HOSTS = {"threads.net", "www.threads.net", "threads.com", "www.threads.com"}
 EXPAND_TEXT = re.compile(r"repl(?:y|ies)|balasan", re.I)
+# A post that yields no records twice is almost never transient (for example a reply opened as a root).
+MAX_ATTEMPTS = 2
 
 
 def utc_now():
@@ -155,21 +159,30 @@ async def response_payload(response):
         return None
 
 
+def should_skip(item, force):
+    """Skip finished posts, and posts that already failed MAX_ATTEMPTS times."""
+    if force or not item:
+        return False
+    if item.get("status") == "COMPLETED":
+        return True
+    return item.get("status") == "FAILED" and item.get("attempts", 1) >= MAX_ATTEMPTS
+
+
 def merge_records(target, incoming):
     for record in incoming:
         target.setdefault(record["id"], record)
 
 
-async def embedded_json(page, source_url, records, target_code=None):
+async def embedded_json(page, source_url, records, target_code=None, accounts=None):
     scripts = await page.locator('script[type="application/json"]').all_text_contents()
     for script in scripts:
         try:
-            merge_records(records, extract_threads_records(json.loads(script), source_url, target_code))
+            merge_records(records, extract_threads_records(json.loads(script), source_url, target_code, accounts))
         except json.JSONDecodeError:
             pass
 
 
-async def expand_replies(page, source_url, records, max_actions, target_code=None):
+async def expand_replies(page, source_url, records, max_actions, target_code=None, accounts=None):
     idle_rounds = 0
     for _ in range(max_actions):
         if idle_rounds >= 4:
@@ -184,18 +197,19 @@ async def expand_replies(page, source_url, records, max_actions, target_code=Non
                     await button.click(timeout=2_000)
                     clicked = True
                     await page.wait_for_timeout(2_000)
-                    await embedded_json(page, source_url, records, target_code)
+                    await embedded_json(page, source_url, records, target_code, accounts)
             except Exception:
                 pass
         if not clicked:
             await page.mouse.wheel(0, 1_600)
             await page.wait_for_timeout(700)
-        await embedded_json(page, source_url, records, target_code)
+        await embedded_json(page, source_url, records, target_code, accounts)
         idle_rounds = idle_rounds + 1 if len(records) == before else 0
 
 
 async def collect_post(page, source_url, max_actions, target_code=None):
     records = {}
+    accounts = {}
     tasks = []
     stats = {"responses": 0, "jsonPayloads": 0, "extractedRecords": 0}
 
@@ -204,7 +218,7 @@ async def collect_post(page, source_url, max_actions, target_code=None):
         payload = await response_payload(response)
         if payload is not None:
             stats["jsonPayloads"] += 1
-            incoming = extract_threads_records(payload, source_url, target_code)
+            incoming = extract_threads_records(payload, source_url, target_code, accounts)
             stats["extractedRecords"] += len(incoming)
             merge_records(records, incoming)
 
@@ -218,8 +232,8 @@ async def collect_post(page, source_url, max_actions, target_code=None):
         await page.wait_for_timeout(3_000)
         if re.search(r"/login(?:/|$)", page.url):
             raise RuntimeError("Threads login session is required or expired")
-        await embedded_json(page, source_url, records, target_code)
-        await expand_replies(page, source_url, records, max_actions, target_code)
+        await embedded_json(page, source_url, records, target_code, accounts)
+        await expand_replies(page, source_url, records, max_actions, target_code, accounts)
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
             errors = [result for result in results if isinstance(result, Exception)]
@@ -233,25 +247,31 @@ async def collect_post(page, source_url, max_actions, target_code=None):
             f"observed {stats['responses']} responses, {stats['jsonPayloads']} Threads JSON payloads, "
             f"and {stats['extractedRecords']} extracted records"
         )
-    return list(records.values())
+    authors = {record.get("authorKey") for record in records.values()}
+    return list(records.values()), [account for key, account in sorted(accounts.items()) if key in authors]
 
 
-def save_records(source_url, records, target_code=None):
+def save_records(source_url, records, target_code=None, accounts=()):
     directory = OUTPUT_ROOT / (target_code or post_code(source_url))
     replies = sum(record["recordType"] == "reply" for record in records)
     atomic_json(directory / "records.json", records)
+    atomic_json(directory / "accounts.json", [account | {"observedAt": utc_now()} for account in accounts])
     atomic_csv(
         directory / "records.csv",
-        ["id", "text", "source", "sourceUrl", "recordType", "code", "parentId", "replyLevel", "publishedAt"],
+        [
+            "id", "text", "source", "sourceUrl", "recordType", "code", "parentId", "replyLevel", "publishedAt",
+            "authorKey", "likeCount", "replyCount", "repostCount", "quoteCount",
+        ],
         records,
     )
     atomic_json(directory / "metadata.json", {
-        "sourceUrl": source_url,
+        "sourceUrl": anonymous_url(source_url),
         "collectedAt": utc_now(),
         "records": len(records),
         "replies": replies,
         "collectionMethod": "authenticated-threads-web-python",
-        "authorIdentityStored": False,
+        "accounts": len(accounts),
+        "authorIdentityStored": "pseudonymous",
     })
     return replies
 
@@ -310,6 +330,7 @@ async def collect(args):
         page = context.pages[0] if context.pages else await context.new_page()
         try:
             completed_this_run = set()
+            skipped = 0
             for index, input_url in enumerate(input_urls, 1):
                 try:
                     source_url, target_code = await resolve_post_target(page, input_url)
@@ -332,13 +353,14 @@ async def collect(args):
                     continue
                 completed_this_run.add(target_code)
                 progress_key = input_url if "/share/" in urlparse(input_url).path else source_url
-                if not args.force and by_url.get(progress_key, {}).get("status") == "COMPLETED":
-                    print(f"[{index}/{len(input_urls)}] Skip completed: {source_url}")
+                earlier = by_url.get(progress_key)
+                if should_skip(earlier, args.force):
+                    skipped += 1
                     continue
                 print(f"[{index}/{len(input_urls)}] {source_url}")
                 try:
-                    records = await collect_post(page, source_url, args.max_actions, target_code)
-                    replies = save_records(source_url, records, target_code)
+                    records, accounts = await collect_post(page, source_url, args.max_actions, target_code)
+                    replies = save_records(source_url, records, target_code, accounts)
                     by_url[progress_key] = {
                         "url": progress_key,
                         "status": "COMPLETED",
@@ -353,6 +375,7 @@ async def collect(args):
                         "status": "FAILED",
                         "records": 0,
                         "replies": 0,
+                        "attempts": (earlier.get("attempts", 1) if earlier and earlier.get("status") == "FAILED" else 0) + 1,
                         "lastUpdated": utc_now(),
                         "error": f"{type(error).__name__}: {error}",
                     }
@@ -361,6 +384,8 @@ async def collect(args):
                 progress["lastUpdated"] = utc_now()
                 atomic_json(PROGRESS_PATH, progress)
                 await page.wait_for_timeout(1_500)
+            if skipped:
+                print(f"Skipped {skipped} post(s) already finished or failed {MAX_ATTEMPTS} times.")
         finally:
             await context.close()
 
