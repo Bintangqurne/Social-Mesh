@@ -66,6 +66,35 @@ Skor transformer untuk **semua** platform dihitung di Kaggle; label akhirnya dis
    ```
    Hasil: `data/corpus/labels-v3.jsonl` (`label_source: "model-v3"`).
 
+## Label untuk pesan baru saja (setelah korpus dibangun ulang)
+
+Dipakai kalau korpus bertambah dan hanya baris baru yang perlu label. Modelnya tetap encoder-v3; tidak perlu mengunggah ulang 4,6 juta pesan.
+
+1. Siapkan berkas (di laptop):
+   ```
+   node scripts/py.mjs run analysis/.venv-gpu analysis/label_new.py export
+   node scripts/py.mjs run analysis/.venv-gpu analysis/label_new.py tfidf
+   ```
+   `export` menulis `data/kaggle/new-text/part-000.jsonl`, `part-001.jsonl`, ... (70.000 baris per berkas; id + teks, @mention disamarkan)
+   untuk semua pesan yang belum ada di `labels-v3.jsonl`.
+2. Unggah **semua berkas** di `data/kaggle/new-text/` sebagai dataset privat bernama `new-text`.
+3. Notebook `kaggle/tag_youtube.ipynb`: pasang **hanya** dua dataset, `encoder-model-v3` (sudah ada dari sebelumnya) dan `new-text`. Lepas `youtube-text` dan `other-text`.
+   GPU T4 x2, Save & Run All. Tiap GPU mengerjakan satu berkas; waktunya beberapa menit.
+4. Unduh `labels-encoder-youtube.zip`, ekstrak ke `data/corpus/scores-v3-new/` (berkasnya `new-text-part-000.jsonl`, `new-text-part-001.jsonl`).
+   Kalau folder itu sudah berisi hasil lama, kosongkan dulu.
+5. Gabungkan:
+   ```
+   node scripts/py.mjs run analysis/.venv-gpu analysis/label_new.py compose
+   ```
+   Hasil: `labels-v3-new.jsonl` (baris baru) dan `labels-v3-full.jsonl` (lama + baru, urutan korpus sekarang). `labels-v3.jsonl` tidak diubah.
+   TEMPLAT di `labels-v3-full.jsonl` dihitung ulang dari jumlah salinan di korpus sekarang, karena pesan baru mengubah jumlah salinan pesan lama.
+   Kalau ada baris tanpa skor Kaggle, perintah ini memberi peringatan dan baris itu tetap tanpa label.
+6. Bangun dua dataset akhir:
+   ```
+   node scripts/py.mjs run analysis/.venv-gpu analysis/build_final_datasets.py
+   ```
+   Hasil: `data/export/dataset-all/` dan `data/export/buzzer-eda/`.
+
 ## Catatan
 
 - Label yang tertulis di `labels` hanya TOXIC, TEMPLAT, KEKERASAN, dan JUDOL_PROMO (yang lolos batas precision di data uji). Skor SARA, TUDUHAN, dan label lain ada di `other_scores`.

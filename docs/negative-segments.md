@@ -50,7 +50,7 @@ Kolom **Status** menunjukkan keadaan saat ini: *ditangkap* berarti collector sud
 
 ### L3 — Perilaku (per akun, dihitung dari dataset)
 
-Semua turunan, belum dihitung.
+Sudah dihitung: burst 5 menit, jeda antar pesan dan variasinya, entropi jam, `duplicate_ratio`, rasio reply dan URL (`analysis/build_corpus.py`, di `accounts.jsonl`); porsi pesan di satu post (`top_thread_share`, pengganti awal `targetConcentration`), jeda membalas pesan induk (`median_reply_seconds`, `fast_reply_share`), dan diam lama lalu aktif mendadak (`longest_silence_days`, `burst_after_silence`) (`analysis/buzzer_features.py`). Belum: burst 1 menit, jeda tidur, rasio repost, konsentrasi per hashtag atau tokoh.
 
 - Pesan per hari; burst maksimum per 1 dan 5 menit.
 - Median jeda antar pesan dan koefisien variasinya. Jeda yang terlalu teratur mengarah ke otomasi.
@@ -63,7 +63,7 @@ Semua turunan, belum dihitung.
 
 ### L4 — Jaringan dan koordinasi (per klaster)
 
-Semua turunan, belum dihitung. Titik awal yang sudah ada: `src/processing/spam-clustering.ts` (klaster teks persis sama).
+Sudah dihitung: klaster teks berulang (`clusters.jsonl`), kelompok akun yang berbagi >= 3 klaster dan lonjakan tanggal buat akun (`analysis/discover_patterns.py`), serta di `analysis/buzzer_features.py`: co-text dalam 1 jam pada >= 2 teks berbeda, co-target (membalas post yang sama dalam 5 menit di >= 3 post berbeda), komunitas akun dari dua hubungan itu, dan homogenitasnya (porsi akun dibuat di minggu yang sama, avatar bawaan, median follower). co-hashtag (tagar sama dalam 1 jam, pada >= 3 hari berbeda) dan co-URL (link sama dalam 1 jam, >= 2 link, tanpa t.co dan link platform). Belum: co-repost (repost tidak dikumpulkan).
 
 - **Co-text**: teks hampir sama dari akun berbeda dalam satu jendela waktu. Catat ukuran klaster, jumlah akun unik, rentang waktu.
 - **Co-URL dan co-hashtag**: URL atau set hashtag sama dari banyak akun.
@@ -215,6 +215,8 @@ Data yang dikumpulkan sebelum perubahan ini tidak punya `authorKey`. Data itu te
 
 ## 8. Belum dikerjakan
 
-- Penghitung fitur turunan L3 dan L4.
+- Sisa fitur L3 dan L4 yang disebut di atas (co-repost, jeda tidur, konsentrasi per tokoh).
+- Model buzzer baru tahap awal (`analysis/train_buzzer.py`): 276 akun berlabel dari satu penilai, hampir semuanya X. Perlu penilai kedua, kappa, dan ronde sampel yang memuat anggota komunitas (`next-round-candidates.csv`).
+- Skema label akun di web masih judol / buzzer / normal / buang / ragu ditambah jenis bukti; `orientation` (pro atau kontra target) belum ditanyakan.
 - Sumber `threads` dan `x` belum masuk pipeline TypeScript (`datasetSources` di `src/datasets/dataset.types.ts`).
 - Detektor selain judol.

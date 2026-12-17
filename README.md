@@ -93,6 +93,26 @@ npm run web:dev         # http://127.0.0.1:3000 (hanya terbuka dari komputer ini
 
 Label manusia disimpan di `data/labels/human.sqlite`, **di luar** `data/corpus/`, supaya tidak hilang saat korpus dibangun ulang. File itu tidak ikut Git, jadi cadangkan sendiri. Folder `web/` juga tidak ikut Git karena template-nya berlisensi berbayar. Halaman demo bawaan template masih ada dan bisa dibuka lewat URL (misalnya `/original/tasks`), tetapi tidak ditampilkan di sidebar; menambahkannya lagi cukup lewat `web/src/data/sidebar-data.tsx`.
 
+### Buzzer
+
+Buzzer dinilai per akun, bukan per pesan (lihat [docs/negative-segments.md](docs/negative-segments.md)). Urutannya:
+
+```bash
+npm run corpus:buzzer-features   # sekitar 5 menit: fitur akun dan jaringan -> data/export/buzzer-eda/account-extra.csv
+npm run web:dev                  # halaman /buzzer: dua penilai menilai annotation-sample.csv (judol / buzzer / normal / buang / ragu)
+npm run corpus:buzzer-merge      # gabungkan berkas ekspor tiap penilai (data/labels/buzzer-labels-*.csv), hitung Cohen's kappa
+npm run corpus:buzzer-train      # model akun pertama: validasi silang, skor akun X, kandidat ronde berikutnya
+npm run corpus:buzzer-round2     # sampel ronde 2 dari kandidat itu (sekali; menolak menimpa tanpa --force)
+npm run corpus:buzzer-texts       # sampai 10 pesan per akun sampel untuk web (annotation-texts.csv); jalankan lagi setelah ronde baru
+npm run corpus:buzzer-communities  # community-review.md: komunitas terbesar dan terseragam, dengan teks dan post yang diserbu
+```
+
+- `corpus:buzzer-features` menambah fitur yang tidak ada di `accounts.jsonl`. Pertama, fitur akun: follower, following, post per hari, avatar bawaan, bio, dan bentuk handle. Kedua, fitur perilaku: porsi pesan di satu post, jeda membalas pesan induk, dan aktif mendadak setelah lama diam. Ketiga, fitur jaringan. Dua akun dianggap terhubung bila membalas post yang sama dalam 5 menit di minimal 3 post berbeda, atau memposting teks yang sama dalam 1 jam untuk minimal 2 teks berbeda, atau memakai tagar yang sama dalam 1 jam pada minimal 3 hari berbeda, atau membagikan link yang sama dalam 1 jam untuk minimal 2 link berbeda (t.co dan link platform tidak dihitung). Akun yang terhubung dikelompokkan menjadi komunitas, lalu diukur seberapa seragam komunitas itu (porsi akun yang dibuat di minggu yang sama, avatar bawaan, median follower). Live chat dan waktu kasar YouTube tidak dipakai untuk fitur waktu. Hasilnya: `account-extra.csv`, `annotation-extra.csv` (hanya akun sampel, dibaca web), dan `communities.csv`. Butuh numpy, yang sudah terpasang di `analysis/.venv` bila `corpus:silver` berjalan.
+- Web menampilkan fitur tambahan itu di kartu **Akun dan jaringan**, kecuali pada 100 akun bersama. Akun bersama tetap tampil seperti saat penilai pertama menilainya, supaya kappa bisa dibandingkan. Penilaian Buzzer bisa diberi jenis bukti (teks, waktu, akun, jaringan, target) dengan tombol `Q` sampai `T`. Bukti ikut diekspor dan digabung.
+- Ronde 2 (`annotation-sample-round2.csv`) berisi akun skor tinggi, akun skor ragu, dan satu akun per komunitas jaringan, tanpa akun ronde 1 dan tanpa akun yang sudah dinilai. Pilih ronde di halaman `/buzzer`. Bagian A dan B tetap sama, dan tiap segmen punya 10 akun bersama. Di ronde 2, kartu Akun dan jaringan tampil di semua akun, termasuk akun bersama.
+- `corpus:buzzer-communities` menulis `community-review.md` dan `community-review.csv` (dengan kolom `kesimpulan` untuk diisi). Isinya per komunitas: angka keseragaman, waktu aktif, post yang didatangi bersama (dengan tautan), teks yang diulang, contoh pesan, dan dugaan kasar. Berkas ini memuat komentar orang lain, jadi jangan dipublikasikan.
+- `corpus:buzzer-train` membaca label gabungan, atau langsung `data/labels/buzzer.sqlite` bila belum digabung. Script ini membandingkan aturan sederhana, regresi logistik, dan gradient boosting, masing-masing dengan fitur lama saja dan dengan fitur baru. Fold dikelompokkan per komunitas, metriknya PR-AUC. Hasilnya: `buzzer-model-report.md`, `buzzer-scores.csv` (hanya platform dengan >= 20 akun berlabel), dan `next-round-candidates.csv` (skor tinggi, skor ragu, dan anggota komunitas yang belum dinilai). Butuh pandas, jadi dijalankan dengan `analysis/.venv-gpu`.
+
 Isi `.env` sesuai kebutuhan:
 
 ```env
